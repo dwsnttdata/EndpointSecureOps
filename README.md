@@ -163,6 +163,15 @@ Grant these application permissions to the same Entra app registration and compl
 **Microsoft Graph**
 ```
 ThreatHunting.Read.All
+ThreatHunting.ReadWrite.All
+ThreatIndicators.Read.All
+ThreatIndicators.ReadWrite.OwnedBy
+SecurityAlert.Read.All
+SecurityAlert.ReadWrite.All
+SecurityIncident.Read.All
+SecurityIncident.ReadWrite.All
+SecurityEvents.Read.All
+SecurityEvents.ReadWrite.All
 ```
 
 **WindowsDefenderATP / Microsoft Defender for Endpoint**
@@ -170,16 +179,30 @@ ThreatHunting.Read.All
 AdvancedQuery.Read.All
 Machine.Read.All
 Machine.ReadWrite.All
+Machine.Scan
+Machine.Isolate
+Machine.Offboard
+Machine.CollectForensics
+Machine.LiveResponse
+Machine.StopAndQuarantine
+Machine.RestrictExecution
 Software.Read.All
 Vulnerability.Read.All
 SecurityRecommendation.Read.All
 Score.Read.All
+SecurityConfiguration.Read.All
+SecurityConfiguration.ReadWrite.All
+SecurityBaselinesAssessment.Read.All
+RemediationTasks.Read.All
 Alert.Read.All
 Alert.ReadWrite.All
 Ti.Read.All
 Ti.ReadWrite.All
-Indicator.ReadWrite.All
+Ti.ReadWrite
+IntegrationConfiguration.ReadWrite
 ```
+
+Use read-only roles for reporting-only tenants. Machine isolation, offboarding, scans, live response, collection, restriction and indicator actions require explicit tenant security approval and `confirm=True` in the MCP write operation. `Machine.ReadWrite.All`, `Machine.Isolate`, `Machine.Offboard`, `Alert.ReadWrite.All`, `SecurityConfiguration.ReadWrite.All`, `Ti.ReadWrite.All` and `IntegrationConfiguration.ReadWrite` are broad write permissions.
 
 Use `.Read.All` permissions for read-only tenants. Use `Machine.ReadWrite.All`, `Alert.ReadWrite.All`, `Ti.ReadWrite.All` or `Indicator.ReadWrite.All` only when response actions, indicators or machine tags must be changed. `Machine.Read.Write.All` and `Alert.ReadWrite.All` are broad write permissions and require tenant security approval.
 
