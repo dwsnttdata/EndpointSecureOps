@@ -2,7 +2,7 @@
 
 A full **read/write** [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for managing **Microsoft Intune** and **Entra ID (Azure AD)** through the Microsoft Graph API. It gives AI assistants (Claude Desktop, VS Code Copilot, Cursor, Copilot Studio, etc.) direct, structured access to device management, app management, compliance, security, identity, and reporting operations across your tenant.
 
-The server exposes **35 MCP tools**, each accepting an `action` parameter so a single tool can drive dozens of related Graph operations without needing one MCP tool per endpoint. In total the tools cover **280+ underlying Microsoft Graph operations**.
+The server exposes **36 MCP tools**, each accepting an `action` parameter so a single tool can drive dozens of related Graph operations without needing one MCP tool per endpoint. In total the tools cover **280+ underlying Microsoft Graph operations**.
 
 > ⚠️ **This server can create, update, and delete real objects in your tenant** (devices, users, groups, policies, apps, etc.). Review the [Permissions](#required-graph-api-permissions) section and scope the app registration carefully before pointing it at a production tenant.
 
@@ -58,6 +58,13 @@ The server exposes **35 MCP tools**, each accepting an `action` parameter so a s
 - Compliance, malware, encryption, endpoint analytics, app reliability, and license usage reports
 - Async Graph report export jobs (`deviceManagement/reports/exportJobs`)
 
+### Microsoft Defender for Endpoint
+- Microsoft Graph advanced hunting through `security/runHuntingQuery` (`ThreatHunting.Read.All`)
+- Native Microsoft Defender API access for machines, alerts, incidents, vulnerabilities, software inventory, recommendations, exposure score and machine actions
+- Read/write indicator support, machine tags, isolation, unisolation, antivirus scan, investigation package collection and response actions
+- KQL, REST, and paginated JSON results through `manage_microsoft_defender`
+- High-impact write actions require `confirm=True`; read actions do not require confirmation
+
 ---
 
 ## Available Tools
@@ -99,6 +106,7 @@ The server exposes **35 MCP tools**, each accepting an `action` parameter so a s
 | 33 | `manage_intune_reports` | Reports & Analytics |
 | 34 | `discover_graph_operations` | Catalog / Discovery |
 | 35 | `manage_app_packaging` | App Packaging & Enterprise App Catalog |
+| 36 | `manage_microsoft_defender` | Microsoft Defender for Endpoint |
 
 Each `manage_*` tool takes an `action` parameter (e.g. `manage_intune_devices(action="wipe", device_id="...", confirm=True)`). Call `discover_graph_operations` at any time to get the full, up-to-date list of actions per tool directly from the running server.
 
@@ -147,6 +155,35 @@ Reports.Read.All
 ```
 CloudPC.ReadWrite.All
 ```
+
+### Microsoft Defender for Endpoint
+
+Grant these application permissions to the same Entra app registration and complete tenant admin consent:
+
+**Microsoft Graph**
+```
+ThreatHunting.Read.All
+```
+
+**WindowsDefenderATP / Microsoft Defender for Endpoint**
+```
+AdvancedQuery.Read.All
+Machine.Read.All
+Machine.ReadWrite.All
+Software.Read.All
+Vulnerability.Read.All
+SecurityRecommendation.Read.All
+Score.Read.All
+Alert.Read.All
+Alert.ReadWrite.All
+Ti.Read.All
+Ti.ReadWrite.All
+Indicator.ReadWrite.All
+```
+
+Use `.Read.All` permissions for read-only tenants. Use `Machine.ReadWrite.All`, `Alert.ReadWrite.All`, `Ti.ReadWrite.All` or `Indicator.ReadWrite.All` only when response actions, indicators or machine tags must be changed. `Machine.Read.Write.All` and `Alert.ReadWrite.All` are broad write permissions and require tenant security approval.
+
+The server exposes both Graph advanced hunting and the native `https://api.security.microsoft.com/api` endpoints. Read operations include machines, alerts, incidents, vulnerabilities, software, recommendations, exposure score and machine actions. Write operations require `confirm=True` and include isolation, unisolation, antivirus scan, investigation package collection, file quarantine, offboarding, machine tags and indicator CRUD.
 
 > Notes:
 > - `DeviceManagementManagedDevices.PrivilegedOperations.All` is required for high-impact remote actions such as device log collection requests.
@@ -217,7 +254,7 @@ See [`env.example`](env.example) for the full list of options (interactive login
 - On macOS/Linux use `${workspaceFolder}/.venv/bin/endpointops-mcp` instead.
 - You can leave `env` empty and rely on a `.env` file in the project root instead — the server loads it automatically via `python-dotenv`.
 - Alternatively, run the server as a plain module without the console script: `"command": "python", "args": ["-m", "intune_mcp_server"]`.
-4. Reload the VS Code window (or use the MCP: List Servers command) and the 34 tools listed above will become available to Copilot Chat.
+4. Reload the VS Code window (or use the MCP: List Servers command) and the 36 tools listed above will become available to Copilot Chat.
 5. Run `test_connection` (or `connect_intune_mcp_server`) first to verify authentication before using any other tool.
 
 ### Claude Desktop / other MCP clients

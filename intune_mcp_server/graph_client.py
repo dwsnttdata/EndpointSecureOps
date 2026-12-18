@@ -36,6 +36,7 @@ class GraphClient:
         self._token_cache: SerializableTokenCache | None = None
         self._pending_device_flow: dict[str, Any] | None = None
         self._http_client: httpx.AsyncClient | None = None
+        self._resource_tokens: dict[str, tuple[str, datetime]] = {}
 
     @property
     def token_cache(self) -> SerializableTokenCache:
@@ -453,6 +454,96 @@ class GraphClient:
         if self._http_client:
             await self._http_client.aclose()
             self._http_client = None
+
+    async def _acquire_resource_app_token(self, resource_scope: str) -> str:
+        loop = asyncio.get_event_loop()
+        result = await loop.run_in_executor(
+            _msal_executor,
+            lambda: self.msal_app.acquire_token_for_client(scopes=[resource_scope]),
+        )
+        if "access_token" not in result:
+            error = result.get("error_description", result.get("error", "Unknown error"))
+            raise Exception(f"Failed to acquire {resource_scope} token: {error}")
+        expires_in = result.get("expires_in", 3600)
+        token = result["access_token"]
+        self._resource_tokens[resource_scope] = (token, datetime.now() + timedelta(seconds=expires_in - 300))
+        return token
+
+    async def get_resource_token(self, resource_scope: str) -> str:
+        """Acquire an app/delegated token for a resource outside Microsoft Graph."""
+        request_auth = get_request_auth()
+        if request_auth:
+            if not self.config.mcp_client_secret:
+                raise AuthRequiredError("MCP_CLIENT_SECRET is required for hosted delegated resource authentication.")
+            app = ConfidentialClientApplication(
+                client_id=self.config.client_id,
+                client_credential=self.config.mcp_client_secret,
+                authority=f"https://login.microsoftonline.com/{self.config.tenant_id}",
+            )
+            loop = asyncio.get_event_loop()
+            result = await loop.run_in_executor(
+                _msal_executor,
+                lambda: app.acquire_token_on_behalf_of(user_assertion=request_auth.access_token, scopes=[resource_scope]),
+            )
+            if "access_token" not in result:
+                error = result.get("error_description", result.get("error", "Unknown error"))
+                raise AuthRequiredError(f"Failed to acquire delegated resource token: {error}")
+            return result["access_token"]
+
+        cached = self._resource_tokens.get(resource_scope)
+        if cached and datetime.now() < cached[1]:
+            return cached[0]
+
+        if self.config.auth_mode in {"app", "hybrid"}:
+            return await self._acquire_resource_app_token(resource_scope)
+
+        if self.config.auth_mode == "delegated":
+            loop = asyncio.get_event_loop()
+            accounts = await loop.run_in_executor(_msal_executor, lambda: self.public_app.get_accounts())
+            if not accounts:
+                raise AuthRequiredError("Delegated resource token unavailable; complete interactive sign-in.")
+            result = await loop.run_in_executor(
+                _msal_executor,
+                lambda: self.public_app.acquire_token_silent(scopes=[resource_scope], account=accounts[0]),
+            )
+            if not result or "access_token" not in result:
+                raise AuthRequiredError("Delegated resource consent or cached token is missing.")
+            token = result["access_token"]
+            expires_in = result.get("expires_in", 3600)
+            self._resource_tokens[resource_scope] = (token, datetime.now() + timedelta(seconds=expires_in - 300))
+            return token
+
+        raise ValueError(f"Unsupported auth mode: {self.config.auth_mode}")
+
+    async def request_resource(self, base_url: str, resource_scope: str, method: str, endpoint: str, **kwargs) -> dict[str, Any]:
+        """Make an authenticated resource API request with optional JSON/query body."""
+        token = await self.get_resource_token(resource_scope)
+        client = await self.get_http_client()
+        url = base_url.rstrip("/") + "/" + endpoint.lstrip("/")
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json", **kwargs.pop("headers", {})}
+        for attempt in range(4):
+            response = await client.request(method.upper(), url, headers=headers, **kwargs)
+            if response.status_code in (429, 503) and attempt < 3:
+                retry = int(response.headers.get("Retry-After", min(2 ** attempt, 16)))
+                await asyncio.sleep(retry)
+                continue
+            break
+        if response.status_code == 204:
+            return {"status": "success", "message": "Operation completed successfully"}
+        if response.status_code >= 400:
+            try:
+                payload = response.json()
+                message = payload.get("error", {}).get("message", response.text)
+                code = payload.get("error", {}).get("code", "")
+            except Exception:
+                message, code = response.text, ""
+            raise Exception(f"MDE API error ({response.status_code}) {code}: {message}".strip())
+        if not response.text:
+            return {"status": "success", "message": "Operation completed successfully"}
+        try:
+            return response.json()
+        except Exception:
+            return {"status": "success", "raw_response": response.text}
 
 
 # Global client instance (lazy loaded)

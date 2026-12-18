@@ -30,6 +30,7 @@ from intune_mcp_server import app_management as am
 from intune_mcp_server import app_packaging as ap
 from intune_mcp_server import app_sources as src
 from intune_mcp_server import vendor_versions as vv
+from intune_mcp_server import mde as mde_ops
 from intune_mcp_server.config import get_config  # noqa: F401  (ensures .env is loaded)
 from intune_mcp_server.graph_client import AuthRequiredError, get_graph_client
 
@@ -2424,6 +2425,96 @@ async def manage_intune_reports(
 
 
 # ===========================================================================
+# TOOL — Microsoft Defender for Endpoint
+# ===========================================================================
+@mcp.tool()
+async def manage_microsoft_defender(
+    action: str,
+    machine_id: str = "",
+    alert_id: str = "",
+    incident_id: str = "",
+    indicator_id: str = "",
+    query: str = "",
+    method: str = "GET",
+    path: str = "",
+    top: int = 100,
+    body: dict | None = None,
+    confirm: bool = False,
+) -> dict[str, Any]:
+    """Read and manage Microsoft Defender for Endpoint through Graph KQL and native MDE APIs."""
+    c = get_graph_client()
+    a = action.lower().strip()
+
+    if a == "status":
+        try:
+            graph = await c.post("/security/runHuntingQuery", json={"Query":"DeviceInfo | take 1"})
+            native = await c.request_resource(mde_ops.MDE_API_BASE, mde_ops.MDE_SCOPE, "GET", "/api/machines?$top=1")
+            return {"status":"available","graph_advanced_hunting":True,"native_mde_api":True,"graph_sample":graph,"native_sample":native}
+        except Exception as exc:
+            return {"status":"unavailable","reason":str(exc)}
+    if a == "hunting_query":
+        if not query.strip(): return {"error":"query is required"}
+        return await mde_ops.hunting_query(c, query)
+    if a == "list_machines": return await mde_ops.get_machines(c, top)
+    if a == "get_machine":
+        if not machine_id: return {"error":"machine_id is required"}
+        return await mde_ops.get_machine(c, machine_id)
+    if a == "list_alerts": return await mde_ops.get_alerts(c, top)
+    if a == "get_alert":
+        if not alert_id: return {"error":"alert_id is required"}
+        return await mde_ops.get_alert(c, alert_id)
+    if a == "list_incidents": return await mde_ops.get_incidents(c, top)
+    if a == "get_incident":
+        if not incident_id: return {"error":"incident_id is required"}
+        return await mde_ops.get_incident(c, incident_id)
+    if a == "get_machine_alerts":
+        if not machine_id: return {"error":"machine_id is required"}
+        return await mde_ops.get_machine_alerts(c, machine_id)
+    if a == "get_machine_vulnerabilities":
+        if not machine_id: return {"error":"machine_id is required"}
+        return await mde_ops.get_machine_vulnerabilities(c, machine_id, top)
+    if a == "list_vulnerabilities": return await mde_ops.get_vulnerabilities(c, top)
+    if a == "list_software": return await mde_ops.get_software(c, top)
+    if a == "list_recommendations": return await mde_ops.get_recommendations(c, top)
+    if a == "exposure_score": return await mde_ops.get_exposure_score(c)
+    if a == "list_machine_actions": return await mde_ops.get_machine_actions(c, top)
+    if a == "list_indicators": return await mde_ops.get_indicators(c, top)
+    if a == "raw_request":
+        if not path: return {"error":"path is required, for example /api/machines"}
+        return await mde_ops.raw_request(c, method, path, body)
+    if a == "isolate_machine":
+        if not machine_id: return {"error":"machine_id is required"}
+        return await mde_ops.isolate_machine(c, machine_id, body or {"Comment":"MCP isolation request","IsolationType":"Full"}, confirm)
+    if a == "unisolate_machine":
+        if not machine_id: return {"error":"machine_id is required"}
+        return await mde_ops.unisolate_machine(c, machine_id, body or {"Comment":"MCP release isolation request"}, confirm)
+    if a == "run_antivirus_scan":
+        if not machine_id: return {"error":"machine_id is required"}
+        return await mde_ops.run_scan(c, machine_id, body or {"Comment":"MCP antivirus scan","ScanType":"Quick"}, confirm)
+    if a == "collect_investigation_package":
+        if not machine_id: return {"error":"machine_id is required"}
+        return await mde_ops.collect_package(c, machine_id, body or {"Comment":"MCP investigation package"}, confirm)
+    if a == "stop_and_quarantine":
+        if not machine_id: return {"error":"machine_id is required"}
+        return await mde_ops.stop_and_quarantine(c, machine_id, body or {}, confirm)
+    if a == "offboard_machine":
+        if not machine_id: return {"error":"machine_id is required"}
+        return await mde_ops.offboard_machine(c, machine_id, body or {"Comment":"MCP offboard request"}, confirm)
+    if a == "set_machine_tag":
+        if not machine_id: return {"error":"machine_id is required"}
+        return await mde_ops.set_machine_tag(c, machine_id, body or {}, confirm)
+    if a == "create_indicator": return await mde_ops.create_indicator(c, body or {}, confirm)
+    if a == "update_indicator":
+        if not indicator_id: return {"error":"indicator_id is required"}
+        return await mde_ops.update_indicator(c, indicator_id, body or {}, confirm)
+    if a == "delete_indicator":
+        if not indicator_id: return {"error":"indicator_id is required"}
+        return await mde_ops.delete_indicator(c, indicator_id, confirm)
+
+    return {"error": f"Unknown action: {action}"}
+
+
+# ===========================================================================
 # TOOL 35 — App packaging, content upload and Enterprise App Catalog
 # ===========================================================================
 def _app_plan(summary: list[str], plan: dict[str, Any]) -> dict[str, Any]:
@@ -2880,6 +2971,14 @@ async def discover_graph_operations(category: str = "") -> dict[str, Any]:
                         "malware_on_device","device_protection_overview","endpoint_analytics_score",
                         "startup_performance","app_reliability","work_from_anywhere","app_inventory",
                         "certificate_report","co_management_report","encryption_report","enrollment_failures"],
+        },
+        "manage_microsoft_defender": {
+            "description": "Microsoft Defender for Endpoint machine, alert, incident, vulnerability, software, recommendation, hunting and response actions",
+            "actions": ["status","hunting_query","list_machines","get_machine","list_alerts","get_alert","list_incidents","get_incident",
+                        "get_machine_alerts","get_machine_vulnerabilities","list_vulnerabilities","list_software","list_recommendations",
+                        "exposure_score","list_machine_actions","list_indicators","raw_request","isolate_machine","unisolate_machine",
+                        "run_antivirus_scan","collect_investigation_package","stop_and_quarantine","offboard_machine","set_machine_tag",
+                        "create_indicator","update_indicator","delete_indicator"],
         },
     }
 
