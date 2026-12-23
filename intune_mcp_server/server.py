@@ -2446,12 +2446,28 @@ async def manage_microsoft_defender(
     a = action.lower().strip()
 
     if a == "status":
+        graph_status = {"available": False, "error": None}
+        native_status = {"available": False, "error": None}
         try:
             graph = await c.post("/security/runHuntingQuery", json={"Query":"DeviceInfo | take 1"})
-            native = await c.request_resource(mde_ops.MDE_API_BASE, mde_ops.MDE_SCOPE, "GET", "/api/machines?$top=1")
-            return {"status":"available","graph_advanced_hunting":True,"native_mde_api":True,"graph_sample":graph,"native_sample":native}
+            graph_status = {"available": True, "error": None, "sample": graph}
         except Exception as exc:
-            return {"status":"unavailable","reason":str(exc)}
+            graph_status = {"available": False, "error": str(exc)}
+        try:
+            native = await c.request_resource(mde_ops.MDE_API_BASE, mde_ops.MDE_SCOPE, "GET", "/api/machines?top=1")
+            native_status = {"available": True, "error": None, "sample": native}
+        except Exception as exc:
+            native_status = {"available": False, "error": str(exc)}
+        guidance = []
+        if not graph_status["available"]:
+            guidance.append("Grant or verify ThreatHunting.Read.All and tenant admin consent.")
+        if not native_status["available"]:
+            guidance.append("Grant or verify WindowsDefenderATP application roles and Defender Unified RBAC assignments for the MCP service principal.")
+            guidance.append("Confirm a supported Defender for Endpoint license and Defender onboarding.")
+        return {"status":"available" if graph_status["available"] or native_status["available"] else "unavailable",
+                "graph_advanced_hunting":graph_status,"native_mde_api":native_status,
+                "permission_or_license_guidance":guidance,
+                "copilot_studio_auth_mode":"Set AUTH_MODE=delegated, MCP_AUTH_ENABLED=true, MCP_API_AUDIENCE to the MCP API app ID URI, and configure MCP_CLIENT_SECRET for OBO."}
     if a == "hunting_query":
         if not query.strip(): return {"error":"query is required"}
         return await mde_ops.hunting_query(c, query)

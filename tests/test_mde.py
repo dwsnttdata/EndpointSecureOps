@@ -29,11 +29,11 @@ class MdeTests(unittest.TestCase):
         self.assertEqual(result["Results"][0]["DeviceId"], "device-1")
         self.assertEqual(client.calls[0][0:2], ("POST", "/security/runHuntingQuery"))
 
-    def test_native_read_uses_mde_resource(self):
+    def test_machine_read_uses_graph_hunting(self):
         client = FakeClient()
         result = self.run_async(mde.get_machines(client, 25))
-        self.assertEqual(result["value"][0]["id"], "device-1")
-        self.assertIn("api.security.microsoft.com", client.calls[0][1])
+        self.assertEqual(result["Results"][0]["DeviceId"], "device-1")
+        self.assertEqual(client.calls[0][0:2], ("POST", "/security/runHuntingQuery"))
 
     def test_write_requires_confirmation(self):
         client = FakeClient()

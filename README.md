@@ -169,9 +169,9 @@ ThreatIndicators.ReadWrite.OwnedBy
 SecurityAlert.Read.All
 SecurityAlert.ReadWrite.All
 SecurityIncident.Read.All
-SecurityIncident.ReadWrite.All
+SecurityIncident.Read.Write.All
 SecurityEvents.Read.All
-SecurityEvents.ReadWrite.All
+SecurityEvents.Read.Write.All
 ```
 
 **WindowsDefenderATP / Microsoft Defender for Endpoint**
@@ -323,3 +323,35 @@ A minimal REST bridge exposing a handful of tools as plain HTTP endpoints is als
 ## License
 
 [MIT](LICENSE) © Sujin Nelladath
+
+### Copilot Studio / Forbidden Diagnosis
+
+A `403 Forbidden` usually has one of three causes:
+
+1. **Copilot Studio / hosted MCP auth is not configured** — set `AUTH_MODE=delegated`, `MCP_AUTH_ENABLED=true`, `MCP_API_AUDIENCE` to the MCP API app ID URI, `MCP_REQUIRED_SCOPE=Mcp.Access`, and `MCP_CLIENT_SECRET` to the MCP app secret used for OBO.
+2. **Native MDE API role or Unified RBAC assignment is missing** — application permissions alone can be consented while the app is not assigned to a Defender role in the Microsoft Defender portal. Verify the app service principal and assign only the required security role for read/write operations.
+3. **Defender licence or onboarding is missing** — Graph advanced hunting may succeed while no tenant device data or TVM data is licensed/onboarded.
+
+Use `manage_microsoft_defender(action="status")` to test Graph advanced hunting and the native MDE API separately. Graph read operations use `ThreatHunting.Read.All`; they do not require the native MDE API role for machines, alerts, incidents and hunting. Native machine actions, package collection, live response and indicators require the corresponding native MDE app roles and Defender Unified RBAC assignment.
+
+### Live app-only vs native MDE diagnosis
+
+On 2026-12-18, app `dcccbbc2-ce54-455a-83c2-c862127024d1` was tested against this tenant:
+
+- Microsoft Graph `security/runHuntingQuery` returned live device data successfully.
+- Native `https://api.security.microsoft.com/api/machines` returned HTTP 403: `Missing application roles`.
+- The service principal had application permissions and app-role assignments, but the native API token returned no MDE `roles` claim.
+
+For Copilot Studio, Graph advanced-hunting reads are the reliable read path. Native MDE REST write/read actions require the same application permission plus a Defender Unified RBAC role assignment for the app service principal. A supported Defender for Endpoint license and onboarded devices are also required.
+
+Set hosted Copilot Studio authentication explicitly:
+
+```env
+AUTH_MODE=delegated
+MCP_AUTH_ENABLED=true
+MCP_API_AUDIENCE=api://<mcp-app-client-id>
+MCP_REQUIRED_SCOPE=Mcp.Access
+MCP_CLIENT_SECRET=<secure-mcp-app-secret>
+```
+
+For app-only automation, keep `AUTH_MODE=app` and use Graph advanced-hunting reads without an interactive user. Native MDE write actions remain guarded by `confirm=True` and Defender RBAC.

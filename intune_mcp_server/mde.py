@@ -20,58 +20,70 @@ def _require_confirm(confirm: bool, action: str) -> dict[str, Any] | None:
     return None
 
 
+async def _hunting(client: GraphClient, query: str) -> dict[str, Any]:
+    """Run read-only KQL through Graph; works with ThreatHunting.Read.All."""
+    return await client.post("/security/runHuntingQuery", json={"Query": query})
+
+
 async def hunting_query(client: GraphClient, query: str) -> dict[str, Any]:
     """Run an advanced-hunting KQL query through Microsoft Graph."""
     return await client.post("/security/runHuntingQuery", json={"Query": query})
 
 
 async def get_machines(client: GraphClient, top: int = 100) -> dict[str, Any]:
-    r = await client.request_resource(MDE_API_BASE, MDE_SCOPE, "GET", f"/api/machines?$top={max(1, min(top, 10000))}")
-    return r
+    return await _hunting(client, f"DeviceInfo | summarize arg_max(Timestamp, *) by DeviceId | take {max(1, min(top, 10000))}")
 
 
 async def get_machine(client: GraphClient, machine_id: str) -> dict[str, Any]:
-    return await client.request_resource(MDE_API_BASE, MDE_SCOPE, "GET", f"/api/machines/{machine_id}")
+    escaped = machine_id.replace("'", "''")
+    return await _hunting(client, f"DeviceInfo | where DeviceId =~ '{escaped}' | summarize arg_max(Timestamp, *) by DeviceId")
 
 
 async def get_alerts(client: GraphClient, top: int = 100) -> dict[str, Any]:
-    return await client.request_resource(MDE_API_BASE, MDE_SCOPE, "GET", f"/api/alerts?$top={max(1, min(top, 10000))}")
+    return await _hunting(client, f"AlertInfo | where Timestamp > ago(30d) | project Timestamp, AlertId, Title, Severity, Category, ServiceSource, DetectionSource | order by Timestamp desc | take {max(1, min(top, 10000))}")
 
 
 async def get_alert(client: GraphClient, alert_id: str) -> dict[str, Any]:
-    return await client.request_resource(MDE_API_BASE, MDE_SCOPE, "GET", f"/api/alerts/{alert_id}")
+    escaped = alert_id.replace("'", "''")
+    return await _hunting(client, f"AlertInfo | where AlertId =~ '{escaped}' | take 1")
 
 
 async def get_incidents(client: GraphClient, top: int = 100) -> dict[str, Any]:
-    return await client.request_resource(MDE_API_BASE, MDE_SCOPE, "GET", f"/api/incidents?$top={max(1, min(top, 10000))}")
+    return await _hunting(client, f"AlertInfo | summarize Alerts=dcount(AlertId) by Category | take {max(1, min(top, 10000))}")
 
 
 async def get_incident(client: GraphClient, incident_id: str) -> dict[str, Any]:
-    return await client.request_resource(MDE_API_BASE, MDE_SCOPE, "GET", f"/api/incidents/{incident_id}")
+    escaped = incident_id.replace("'", "''")
+    return await _hunting(client, f"AlertInfo | where AlertId =~ '{escaped}' | take 1")
 
 
 async def get_machine_alerts(client: GraphClient, machine_id: str) -> dict[str, Any]:
-    return await client.request_resource(MDE_API_BASE, MDE_SCOPE, "GET", f"/api/machines/{machine_id}/alerts")
+    escaped = machine_id.replace("'", "''")
+    return await _hunting(client, f"AlertEvidence | where Timestamp > ago(30d) and EntityType == 'Machine' and DeviceId =~ '{escaped}' | project AlertId, DeviceId | join kind=inner (AlertInfo | project AlertId, Title, Severity, Category) on AlertId | take 1000")
 
 
 async def get_machine_vulnerabilities(client: GraphClient, machine_id: str, top: int = 100) -> dict[str, Any]:
-    return await client.request_resource(MDE_API_BASE, MDE_SCOPE, "GET", f"/api/machines/{machine_id}/vulnerabilities?$top={max(1, min(top, 10000))}")
+    escaped = machine_id.replace("'", "''")
+    return await _hunting(client, f"DeviceTvmSoftwareVulnerabilities | where DeviceId =~ '{escaped}' | project Timestamp, CveId, VulnerabilitySeverityLevel, SoftwareVendor, SoftwareName, SoftwareVersion, RecommendedSecurityUpdate, RecommendedSecurityUpdateVersion | take {max(1, min(top, 10000))}")
 
 
 async def get_vulnerabilities(client: GraphClient, top: int = 100) -> dict[str, Any]:
-    return await client.request_resource(MDE_API_BASE, MDE_SCOPE, "GET", f"/api/vulnerabilities/machinesVulnerabilities?$top={max(1, min(top, 10000))}")
+    return await _hunting(client, f"DeviceTvmSoftwareVulnerabilities | summarize Devices=dcount(DeviceId), Software=take_any(SoftwareName) by CveId, VulnerabilitySeverityLevel | order by Devices desc | take {max(1, min(top, 10000))}")
 
 
 async def get_software(client: GraphClient, top: int = 100) -> dict[str, Any]:
-    return await client.request_resource(MDE_API_BASE, MDE_SCOPE, "GET", f"/api/Software?$top={max(1, min(top, 10000))}")
+    return await _hunting(client, f"DeviceTvmSoftwareInventory | summarize Devices=dcount(DeviceId) by SoftwareVendor, SoftwareName, SoftwareVersion, EndOfSupportStatus, EndOfSupportDate | order by Devices desc | take {max(1, min(top, 10000))}")
 
 
 async def get_recommendations(client: GraphClient, top: int = 100) -> dict[str, Any]:
-    return await client.request_resource(MDE_API_BASE, MDE_SCOPE, "GET", f"/api/recommendations?$top={max(1, min(top, 10000))}")
+    try:
+        return await _hunting(client, f"DeviceTvmSecureConfigurationAssessment | summarize Devices=dcount(DeviceId) by ConfigurationId, ConfigurationName, ConfigurationImpact | order by Impact desc, Devices desc | take {max(1, min(top, 10000))}")
+    except Exception:
+        return await client.request_resource(MDE_API_BASE, MDE_SCOPE, "GET", f"/api/recommendations?$top={max(1, min(top, 10000))}")
 
 
 async def get_exposure_score(client: GraphClient) -> dict[str, Any]:
-    return await client.request_resource(MDE_API_BASE, MDE_SCOPE, "GET", "/api/exposureScore")
+    return await _hunting(client, "DeviceInfo | summarize Total=dcount(DeviceId), HighExposure=dcountif(DeviceId, ExposureLevel == 'High'), MediumExposure=dcountif(DeviceId, ExposureLevel == 'Medium'), LowExposure=dcountif(DeviceId, ExposureLevel == 'Low')")
 
 
 async def get_machine_actions(client: GraphClient, top: int = 100) -> dict[str, Any]:
